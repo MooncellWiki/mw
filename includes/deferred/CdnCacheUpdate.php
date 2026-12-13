@@ -288,6 +288,7 @@ class CdnCacheUpdate implements DeferrableUpdate, MergeableUpdate {
 	 */
 	private static function naivePurge( array $urls ) {
 		$cdnServers = MediaWikiServices::getInstance()->getMainConfig()->get( MainConfigNames::CdnServers );
+		$httpFactory = MediaWikiServices::getInstance()->getHttpRequestFactory();
 
 		$reqs = [];
 		foreach ( $urls as $url ) {
@@ -303,27 +304,15 @@ class CdnCacheUpdate implements DeferrableUpdate, MergeableUpdate {
 					'Host' => $urlHost,
 					'Connection' => 'Keep-Alive',
 					'Proxy-Connection' => 'Keep-Alive',
-					'User-Agent' => 'MediaWiki/' . MW_VERSION . ' ' . __CLASS__
-				]
-			];
-			$mobileReq = [
-				'method' => 'PURGE',
-				'url' => $url,
-				'headers' => [
-					'Host' => "m." . $urlHost,
-					'Connection' => 'Keep-Alive',
-					'Proxy-Connection' => 'Keep-Alive',
-					'User-Agent' => 'MediaWiki/' . MW_VERSION . ' ' . __CLASS__
+					'User-Agent' => $httpFactory->getUserAgent() . ' CdnCacheUpdate'
 				]
 			];
 			foreach ( $cdnServers as $server ) {
 				$reqs[] = ( $baseReq + [ 'proxy' => $server ] );
-				$reqs[] = ( $mobileReq + [ 'proxy' => $server ] );
 			}
 		}
 
-		$http = MediaWikiServices::getInstance()->getHttpRequestFactory()
-			->createMultiClient( [ 'maxConnsPerHost' => 8, 'usePipelining' => true ] );
+		$http = $httpFactory->createMultiClient( [ 'maxConnsPerHost' => 8, 'usePipelining' => true ] );
 		$http->runMulti( $reqs );
 	}
 
