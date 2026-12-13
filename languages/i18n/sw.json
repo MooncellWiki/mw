@@ -40,7 +40,10 @@
 			"Zaza3939",
 			"Olimasy",
 			"Samuel Kiongo",
-			"Mindofluqman"
+			"Mindofluqman",
+			"Fredrick Kafuka",
+			"PrinceAzuka134",
+			"Nintendofan885"
 		]
 	},
 	"sunday": "Jumapili",
@@ -1705,6 +1708,7 @@
 	"contributions-title": "Michango ya mtumiaji $1",
 	"mycontris": "Michango",
 	"anoncontribs": "Michango",
+	"contributions-edit-count": "Mtumiaji wa {{GENDER:$1|}} mwenye $2 {{PLURAL:$2|hariri|marekebisho}}.",
 	"nocontribs": "Hakuna mabadiliko yaliyopatikana yanayolingana na vigezo hivi.",
 	"uctop": "ya kisasa",
 	"month": "Kutoka mwezi (na zamani zaidi):",
