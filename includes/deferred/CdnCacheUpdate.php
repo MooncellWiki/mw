@@ -307,19 +307,8 @@ class CdnCacheUpdate implements DeferrableUpdate, MergeableUpdate {
 					'User-Agent' => $httpFactory->getUserAgent() . ' CdnCacheUpdate'
 				]
 			];
-			$mobileReq = [
-				'method' => 'PURGE',
-				'url' => $url,
-				'headers' => [
-					'Host' => "m." . $urlHost,
-					'Connection' => 'Keep-Alive',
-					'Proxy-Connection' => 'Keep-Alive',
-					'User-Agent' => $httpFactory->getUserAgent() . ' CdnCacheUpdate'
-				]
-			];
 			foreach ( $cdnServers as $server ) {
 				$reqs[] = ( $baseReq + [ 'proxy' => $server ] );
-				$reqs[] = ( $mobileReq + [ 'proxy' => $server ] );
 			}
 		}
 

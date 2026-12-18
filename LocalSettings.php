@@ -492,7 +492,9 @@ $wgMFLazyLoadImages =   [
 $wgMFAutodetectMobileView = false;
 $wgMFMobileHeader = "X-Subdomain";
 $wgMFEnableManifest = false;
-$wgMobileUrlCallback = fn ( $domain ) => "m.$domain"; // domain for mobile site
+# 已是移动域名时原样返回（MobileContext::getMobileUrl() 的约定），
+# 否则 Flow 的 TitleSquidURLs 合并进来的 m. URL 会被再加一层，发出 m.m. 的无效 PURGE
+$wgMobileUrlCallback = fn ( $domain ) => str_starts_with( $domain, 'm.' ) ? $domain : "m.$domain"; // domain for mobile site
 $wgMFCustomSiteModules = true;
 }
 
