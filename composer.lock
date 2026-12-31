@@ -2253,16 +2253,16 @@
         },
         {
             "name": "mediawiki/semantic-media-wiki",
-            "version": "7.3.1",
+            "version": "7.5.2",
             "source": {
                 "type": "git",
                 "url": "https://github.com/SemanticMediaWiki/SemanticMediaWiki.git",
-                "reference": "60637e855c294f3d223ddeef57af24338def7a8a"
+                "reference": "ca488b2e9daa85c3cc9b50a367793ed2e79aa371"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/SemanticMediaWiki/SemanticMediaWiki/zipball/60637e855c294f3d223ddeef57af24338def7a8a",
-                "reference": "60637e855c294f3d223ddeef57af24338def7a8a",
+                "url": "https://api.github.com/repos/SemanticMediaWiki/SemanticMediaWiki/zipball/ca488b2e9daa85c3cc9b50a367793ed2e79aa371",
+                "reference": "ca488b2e9daa85c3cc9b50a367793ed2e79aa371",
                 "shasum": ""
             },
             "require": {
@@ -2351,20 +2351,20 @@
                     "type": "open_collective"
                 }
             ],
-            "time": "2026-09-28T18:23:29+00:00"
+            "time": "2026-12-24T01:46:17+00:00"
         },
         {
             "name": "mediawiki/semantic-result-formats",
-            "version": "6.0.0",
+            "version": "6.0.2",
             "source": {
                 "type": "git",
                 "url": "https://github.com/SemanticMediaWiki/SemanticResultFormats.git",
-                "reference": "f3f55e7b1af50f0f991c03e2bed98715db7c055f"
+                "reference": "7c91f61d3cf54fa377de74f69fdb59e03ad52774"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/SemanticMediaWiki/SemanticResultFormats/zipball/f3f55e7b1af50f0f991c03e2bed98715db7c055f",
-                "reference": "f3f55e7b1af50f0f991c03e2bed98715db7c055f",
+                "url": "https://api.github.com/repos/SemanticMediaWiki/SemanticResultFormats/zipball/7c91f61d3cf54fa377de74f69fdb59e03ad52774",
+                "reference": "7c91f61d3cf54fa377de74f69fdb59e03ad52774",
                 "shasum": ""
             },
             "require": {
@@ -2456,7 +2456,7 @@
                     "type": "open_collective"
                 }
             ],
-            "time": "2026-09-15T07:56:24+00:00"
+            "time": "2026-11-25T11:36:38+00:00"
         },
         {
             "name": "monolog/monolog",

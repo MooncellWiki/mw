@@ -552,14 +552,11 @@ wfLoadExtension('DeleteBatch');
 $wgGroupPermissions['bureaucrat']['deletebatch'] = false;
 $wgGroupPermissions['sysop']['deletebatch'] = true;
 wfLoadExtension('SemanticMediaWiki');
-# SMW 7.x：enableSemantics() 已是 no-op，不再需要调用。
-# $smwgConfigFileDir 在 7.0 起已弃用，只用于 update.php 首次把 etc/.smw.json 迁移进
-# smw_meta 表（迁移后文件会被改名为 .smw.json.migrated），迁移完成后可删除这行。
-$smwgConfigFileDir = __DIR__ . '/etc';
+# SMW 7.x：enableSemantics() 已是 no-op，不再需要调用；三站 .smw.json 均已迁移进 smw_meta 表。
 wfLoadExtension('SemanticResultFormats');
-# 关闭 wpv-display-title。SMW 7.x 的 DVFeatures 在 extension.json 里没声明 merge_strategy，
-# MW 默认 array_merge 会把默认列表（含 wpv-display-title）合并回来，数组写法无法"去掉"某一项，
-# 所以在 SMW 把配置归一化成 bitmask 之后再清掉这一位。SMW 8.0 移除 SMW_DV_* 常量时需要跟着改。
+# 关闭 wpv-display-title。虽然 SMW 7.5.2 已为 DVFeatures 声明 provide_default，
+# 但在 BeforeInitializationComplete 里按位清掉 SMW_DV_WPV_DTITLE 仍无需硬编码其余默认项，
+# 避免 SMW 小版本新增默认位时遗漏。SMW 8.0 移除 SMW_DV_* 常量时需要跟着改。
 $wgHooks['SMW::Settings::BeforeInitializationComplete'][] = static function ( array &$config ) {
     $config['smwgDVFeatures'] &= ~SMW_DV_WPV_DTITLE;
 };
@@ -608,8 +605,8 @@ wfLoadExtension('AWS');
 
 # 缩略图回源：各站在 etc/config.php 里设 $wgGenerateThumbnailOnParse = false 后，解析页面时只生成链接，
 # 缩略图第一次被访问时由 OSS 302 到本站的 /thumb/…，交给 thumb_handler.php 生成
-# （docker-config 的 k8s/README.md「缩略图回源」）。AWS 扩展要用 composer.local.json 里打过补丁的版本，
-# 上游重建 $wgLocalFileRepo 时丢了 transformVia404，这个开关不生效。
+# （docker-config 的 k8s/README.md「缩略图回源」）。AWS 扩展暂继续用 composer.local.json 里打过补丁的 0.13.1-p1
+# （上游 0.15.0 虽原生支持 transformVia404，但引入了 OSS 瞬时错误被当作不存在缓存 7 天的回归，待单独修复后再升级）。
 // 第一次打开一个满是新图标的页面时，一个人一下子要生成很多非标准宽度的缩略图，默认每 30 秒 70 张不够。
 $wgRateLimits['renderfile-nonstandard']['ip'] = [ 300, 30 ];
 $wgRateLimits['renderfile-nonstandard']['user'] = [ 300, 30 ];
