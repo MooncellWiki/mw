@@ -121,6 +121,13 @@ class LocalisationCache {
 	private $fallbackCodes = [];
 
 	/**
+	 * Per-process cache of fallback-merged subitem key lists for lateFallback() stores.
+	 *
+	 * @var array<string,array<string,array<int,int|string>>>
+	 */
+	private $mergedSubitemLists = [];
+
+	/**
 	 * An array where the keys are codes that have been re-cached by this instance.
 	 *
 	 * @var array<string,true>
@@ -456,7 +463,46 @@ class LocalisationCache {
 	 */
 	public function getSubitemList( $code, $key ) {
 		if ( in_array( $key, self::SPLIT_KEYS ) ) {
-			return $this->getSubitem( $code, 'list', $key );
+			if ( !$this->store->lateFallback() ) {
+				return $this->getSubitem( $code, 'list', $key );
+			}
+			if ( isset( $this->mergedSubitemLists[$code][$key] ) ) {
+				return $this->mergedSubitemLists[$code][$key];
+			}
+			// T438192: With lateFallback() stores (such as LCStoreStaticArray), each
+			// language file only records its own split keys, and 'list' is a META_KEY so
+			// getFromStore() does not merge fallbacks. Merge across the fallback chain
+			// here so MessageCache::isMainCacheable(), ApiQueryAllMessages, and loadItem()
+			// observe the full effective key set.
+			$this->ensureLanguageInitialised( $code );
+			if ( isset( $this->shallowFallbacks[$code] ) ) {
+				return $this->getSubitemList( $this->shallowFallbacks[$code], $key );
+			}
+			$fallbackCodes = $this->getFallbackCodes( $code );
+			if ( count( $fallbackCodes ) === 1 ) {
+				$result = $this->getSubitem( $code, 'list', $key );
+				if ( is_array( $result ) ) {
+					$this->mergedSubitemLists[$code][$key] = $result;
+				}
+				return $result;
+			}
+			$merged = [];
+			$hasAny = false;
+			foreach ( $fallbackCodes as $langCode ) {
+				$sublist = $this->getSubitem( $langCode, 'list', $key );
+				if ( is_array( $sublist ) ) {
+					$hasAny = true;
+					foreach ( $sublist as $subkey ) {
+						$merged[$subkey] = true;
+					}
+				}
+			}
+			if ( !$hasAny ) {
+				return null;
+			}
+			$result = array_keys( $merged );
+			$this->mergedSubitemLists[$code][$key] = $result;
+			return $result;
 		} else {
 			$item = $this->getItem( $code, $key );
 			if ( is_array( $item ) ) {
@@ -491,7 +537,7 @@ class LocalisationCache {
 		}
 
 		if ( !isset( $this->initialisedLangs[$code] ) ) {
-			$this->initLanguage( $code );
+			$this->ensureLanguageInitialised( $code );
 
 			// Check to see if initLanguage() loaded it for us
 			if ( isset( $this->loadedItems[$code][$key] ) ) {
@@ -506,7 +552,7 @@ class LocalisationCache {
 		}
 
 		if ( in_array( $key, self::SPLIT_KEYS ) ) {
-			$subkeyList = $this->getSubitem( $code, 'list', $key );
+			$subkeyList = $this->getSubitemList( $code, $key ) ?? [];
 			foreach ( $subkeyList as $subkey ) {
 				if ( isset( $this->data[$code][$key][$subkey] ) ) {
 					continue;
@@ -576,7 +622,7 @@ class LocalisationCache {
 		}
 
 		if ( !isset( $this->initialisedLangs[$code] ) ) {
-			$this->initLanguage( $code );
+			$this->ensureLanguageInitialised( $code );
 		}
 
 		// Check to see if initLanguage() loaded it for us
@@ -666,6 +712,26 @@ class LocalisationCache {
 	 */
 	public function getExpiredReason( $code ) {
 		return $this->expiredReason[$code] ?? null;
+	}
+
+	/**
+	 * Advance initLanguage() until $code itself is initialised.
+	 *
+	 * Under manualRecache, initLanguage() breaks on the first missing fallback entry,
+	 * which can leave $code uninitialised after a single call. Centralising completion
+	 * here keeps loadItem(), loadSubitem(), and getSubitemList() consistent regardless
+	 * of call order.
+	 *
+	 * @param string $code
+	 */
+	private function ensureLanguageInitialised( string $code ): void {
+		while ( !isset( $this->initialisedLangs[$code] ) ) {
+			$prevInitCount = count( $this->initialisedLangs );
+			$this->initLanguage( $code );
+			if ( count( $this->initialisedLangs ) === $prevInitCount ) {
+				break;
+			}
+		}
 	}
 
 	/**
@@ -1177,6 +1243,7 @@ class LocalisationCache {
 		$this->data[$code] = [];
 		$this->loadedItems[$code] = [];
 		$this->loadedSubitems[$code] = [];
+		$this->mergedSubitemLists = [];
 		$this->coreDataLoaded[$code] = false;
 		$this->loadCoreData( $code );
 		$coreData = $this->data[$code];
@@ -1409,6 +1476,19 @@ class LocalisationCache {
 		}
 		$this->store->finishWrite();
 
+		if ( $this->store->lateFallback() ) {
+			// Unload any already-initialised dependent languages that fall back to $code
+			// so subsequent reads pick up the newly written fallback data instead of stale
+			// in-process merged items or subitems.
+			foreach ( array_keys( $this->initialisedLangs ) as $otherCode ) {
+				if ( $otherCode !== $code
+					&& in_array( $code, $this->getFallbackCodes( $otherCode ), true )
+				) {
+					$this->unload( $otherCode );
+				}
+			}
+		}
+
 		# Clear out the MessageBlobStore
 		# HACK: If using a null (i.e., disabled) storage backend, we
 		# can't write to the MessageBlobStore either
@@ -1460,6 +1540,7 @@ class LocalisationCache {
 		unset( $this->shallowFallbacks[$code] );
 		unset( $this->sourceLanguage[$code] );
 		unset( $this->coreDataLoaded[$code] );
+		$this->mergedSubitemLists = [];
 
 		foreach ( $this->shallowFallbacks as $shallowCode => $fbCode ) {
 			if ( $fbCode === $code ) {
@@ -1483,6 +1564,7 @@ class LocalisationCache {
 	public function disableBackend() {
 		$this->store = new LCStoreNull;
 		$this->manualRecache = false;
+		$this->mergedSubitemLists = [];
 	}
 
 	/**
@@ -1502,10 +1584,13 @@ class LocalisationCache {
 			throw new LogicException( __METHOD__ . '() should be called only from tests!' );
 		}
 		if ( !isset( $this->initialisedLangs[$code] ) ) {
-			$this->initLanguage( $code );
+			$this->ensureLanguageInitialised( $code );
 		}
 		$this->data[$code][$key][$subkey] = $value;
 		$this->loadedSubitems[$code][$key][$subkey] = true;
+		if ( $key === 'list' || in_array( $key, self::SPLIT_KEYS ) ) {
+			$this->mergedSubitemLists = [];
+		}
 	}
 }
 

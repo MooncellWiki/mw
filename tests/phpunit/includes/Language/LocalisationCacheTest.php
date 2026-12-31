@@ -331,4 +331,100 @@ class LocalisationCacheTest extends MediaWikiIntegrationTestCase {
 		$this->assertStringContainsString( 'mtime changed', $reason );
 		$this->assertStringContainsString( basename( $tmpFile ), $reason );
 	}
+
+	public function testLateFallbackGetSubitemListMergesFallbacks(): void {
+		$lc = $this->getMockLocalisationCache();
+		$w = TestingAccessWrapper::newFromObject( $lc );
+		$dir = $this->getNewTempDirectory();
+		$w->store = new LCStoreStaticArray( [ 'directory' => $dir ] );
+
+		// ba falls back to ru -> en; each language file only holds its own keys under lateFallback()
+		$lc->recache( 'en' );
+		$lc->recache( 'ru' );
+		$lc->recache( 'ba' );
+
+		$list = $lc->getSubitemList( 'ba', 'messages' );
+		$this->assertIsArray( $list );
+		$this->assertContains( 'present-ba', $list );
+		$this->assertContains( 'present-ru', $list );
+		$this->assertContains( 'present-en', $list );
+		$this->assertSame( count( array_unique( $list ) ), count( $list ) );
+
+		// getItem( 'ba', 'messages' ) also relies on getSubitemList()
+		$messages = $lc->getItem( 'ba', 'messages' );
+		$this->assertSame( 'ba', $messages['present-ba'] );
+		$this->assertSame( 'ru', $messages['present-ru'] );
+		$this->assertSame( 'en', $messages['present-en'] );
+
+		// A zero-local-message language (zh-cn -> zh-hans -> zh -> zh-hant -> en) must
+		// still report the full merged key list instead of [].
+		foreach ( [ 'zh-hant', 'zh', 'zh-hans', 'zh-cn' ] as $lang ) {
+			$lc->recache( $lang );
+		}
+		$zhCnList = $lc->getSubitemList( 'zh-cn', 'messages' );
+		$this->assertIsArray( $zhCnList );
+		$this->assertContains( 'present-en', $zhCnList );
+		$this->assertSame( count( array_unique( $zhCnList ) ), count( $zhCnList ) );
+
+		// Recaching a fallback language must invalidate already-loaded dependent data.
+		$lc2 = $this->getMockLocalisationCache( [
+			'LocalisationCacheRecacheFallback' => static function (
+				LocalisationCache $lcObj,
+				$code,
+				array &$cache
+			) {
+				if ( $code === 'en' ) {
+					$cache['messages']['added-later-in-en'] = 'later';
+				}
+			}
+		] );
+		$w2 = TestingAccessWrapper::newFromObject( $lc2 );
+		$w2->store = new LCStoreStaticArray( [ 'directory' => $dir ] );
+		$this->assertArrayNotHasKey( 'added-later-in-en', $lc2->getItem( 'ba', 'messages' ) );
+		$lc2->recache( 'en' );
+		$this->assertContains( 'added-later-in-en', $lc2->getSubitemList( 'ba', 'messages' ) );
+		$this->assertSame( 'later', $lc2->getItem( 'ba', 'messages' )['added-later-in-en'] ?? null );
+	}
+
+	public function testLateFallbackPartialManualRecacheConsistency(): void {
+		$dir = $this->getNewTempDirectory();
+		$writer = $this->getMockLocalisationCache( [
+			'LocalisationCacheRecacheFallback' => static function (
+				LocalisationCache $lcObj,
+				$code,
+				array &$cache
+			) {
+				if ( $code === 'zh-hans' ) {
+					$cache['messages']['only-in-zh-hans'] = 'hans-only';
+				}
+			}
+		] );
+		$writerWrap = TestingAccessWrapper::newFromObject( $writer );
+		$writerWrap->store = new LCStoreStaticArray( [ 'directory' => $dir ] );
+		// Populate only en and zh-hans; leave zh-hant, zh, zh-cn missing.
+		$writer->recache( 'en' );
+		$writer->recache( 'zh-hans' );
+
+		$reader = $this->getMockLocalisationCache( [], [ 'manualRecache' => true ] );
+		$readerWrap = TestingAccessWrapper::newFromObject( $reader );
+		$readerWrap->store = new LCStoreStaticArray( [ 'directory' => $dir ] );
+
+		// Under manualRecache, missing zh-cn shallow-falls back to en; getSubitemList()
+		// must agree with getSubitem() and not expose keys defined only in zh-hans.
+		$list = $reader->getSubitemList( 'zh-cn', 'messages' );
+		$this->assertIsArray( $list );
+		$this->assertContains( 'present-en', $list );
+		$this->assertNotContains( 'only-in-zh-hans', $list );
+		$this->assertNull( $reader->getSubitem( 'zh-cn', 'messages', 'only-in-zh-hans' ) );
+
+		// Same result when an individual getSubitem() call runs first (read-order independence).
+		$reader2 = $this->getMockLocalisationCache( [], [ 'manualRecache' => true ] );
+		$reader2Wrap = TestingAccessWrapper::newFromObject( $reader2 );
+		$reader2Wrap->store = new LCStoreStaticArray( [ 'directory' => $dir ] );
+		$this->assertNull( $reader2->getSubitem( 'zh-cn', 'messages', 'only-in-zh-hans' ) );
+		$list2 = $reader2->getSubitemList( 'zh-cn', 'messages' );
+		$this->assertIsArray( $list2 );
+		$this->assertContains( 'present-en', $list2 );
+		$this->assertNotContains( 'only-in-zh-hans', $list2 );
+	}
 }
