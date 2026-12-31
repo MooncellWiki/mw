@@ -21,7 +21,6 @@ RUN chmod +x /usr/local/bin/install-php-extensions && \
     gd \
     gettext \
     intl \
-    luasandbox-4.1.3 \
     mysqli \
     memcached-3.4.0 \
     pcntl \
@@ -37,6 +36,27 @@ RUN chmod +x /usr/local/bin/install-php-extensions && \
     opcache \
     excimer-1.2.6 \
     @composer-2.10.3
+
+# LuaSandbox 4.1.4 起从 PECL 迁至 PIE（PECL 止步 4.1.3，不再带 package.xml），改从固定版本源码包编译并显式绑定 Lua 5.1。
+# 4.2.1 包含 CVE-2026-151324 / T446397（Lua 错误处理 use-after-free）修复。
+# 升级时一起改 checksum：curl -fsSL <url> | sha256sum
+ADD --checksum=sha256:28e3a054707b900259c98f5f7420175032a45bce6a2a2aeab91350e3d5d0acfe \
+    https://codeload.github.com/wikimedia/mediawiki-php-luasandbox/tar.gz/refs/tags/4.2.1 /tmp/luasandbox.tar.gz
+
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends liblua5.1-0 liblua5.1-0-dev && \
+    mkdir -p /tmp/luasandbox-src && \
+    tar -xzf /tmp/luasandbox.tar.gz -C /tmp/luasandbox-src --strip-components=1 && \
+    cd /tmp/luasandbox-src && \
+    phpize && \
+    ./configure --with-luasandbox=lua5.1 && \
+    make -j"$(nproc)" && \
+    make install && \
+    docker-php-ext-enable luasandbox && \
+    cd / && \
+    rm -rf /tmp/luasandbox.tar.gz /tmp/luasandbox-src && \
+    apt-get purge -y --auto-remove liblua5.1-0-dev && \
+    rm -rf /var/lib/apt/lists/*
 
 # install-php-extensions 结束时会删掉 apt 的索引，所以这里要重新 update。
 # ghostscript 和 fonts-droid-fallback（CJK 字体）原来是作为推荐依赖带进来的，PdfHandler 默认用 gs 渲染 PDF，
