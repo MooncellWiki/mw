@@ -47,7 +47,7 @@ sftp-config.json
 /images/tmp
 /maintenance/.mweval_history
 /maintenance/.mwsql_history
-/LocalSettings.php
+/maintenance/dev/data
 /includes/PlatformSettings.php
 
 # Building & testing
@@ -67,8 +67,11 @@ phpunit.xml
 .phan/local-config.php
 
 # Composer
-/composer.lock
-/composer.local.json
+/vendor
+/extensions/AWS
+/extensions/DynamicPageList4
+/extensions/SemanticMediaWiki
+/extensions/SemanticResultFormats
 /composer.phar
 
 # Operating systems
@@ -95,3 +98,9 @@ Thumbs.db
 docker-compose.override.yml
 .env
 .devcontainer/*
+
+/etc/*
+!.gitkeep
+!/etc/config.example.php
+!/etc/post-config.example.php
+!/etc/CONTRIBUTOR_ENVIRONMENT.md

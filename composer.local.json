@@ -1,0 +1,139 @@
+{
+	"repositories": [
+		{
+			"type": "package",
+			"package": {
+				"name": "universal-omega/dynamic-page-list4",
+				"version": "4.0.6-p1",
+				"type": "mediawiki-extension",
+				"license": "GPL-3.0-or-later",
+				"require": {
+					"composer/installers": ">=1.0.1"
+				},
+				"extra": {
+					"installer-name": "DynamicPageList4"
+				},
+				"dist": {
+					"type": "zip",
+					"url": "https://codeload.github.com/Universal-Omega/DynamicPageList4/zip/5d70fd15b38c85da7b18d2e71387cfc51f4f47ca"
+				}
+			}
+		},
+		{
+			"type": "package",
+			"package": {
+				"name": "mediawiki/semantic-result-formats",
+				"version": "6.0.2-p1",
+				"type": "mediawiki-extension",
+				"license": "GPL-2.0-or-later",
+				"require": {
+					"php": ">=8.2",
+					"composer/installers": ">=1.0.1",
+					"nicmart/tree": "^0.4.0",
+					"data-values/geo": "~4.0"
+				},
+				"autoload": {
+					"psr-4": {
+						"SRF\\": "src/"
+					},
+					"files": [
+						"SemanticResultFormats.php"
+					],
+					"classmap": [
+						"formats/",
+						"SemanticResultFormats.hooks.php",
+						"SemanticResultFormats.parser.php",
+						"SemanticResultFormats.utils.php"
+					]
+				},
+				"extra": {
+					"installer-name": "SemanticResultFormats"
+				},
+				"dist": {
+					"type": "zip",
+					"url": "https://codeload.github.com/SemanticMediaWiki/SemanticResultFormats/zip/eb9e0d7a4666a7cf6aecf700c214ee47b4a3df86"
+				}
+			}
+		}
+	],
+	"require": {
+		"mediawiki/semantic-media-wiki": "7.5.2",
+		"mediawiki/semantic-result-formats": "6.0.2-p1",
+		"universal-omega/dynamic-page-list4": "4.0.6-p1",
+		"edwardspec/mediawiki-aws-s3": "0.15.0",
+		"christian-riesen/base32": "^2.0.1",
+		"endroid/qr-code": "6.0.9",
+		"jakobo/hotp-php": "2.2.0",
+		"web-auth/webauthn-lib": "^5.4.1"
+	},
+	"extra": {
+		"merge-plugin": {
+			"include": [
+				"extensions/AbuseFilter/composer.json",
+				"extensions/Arrays/composer.json",
+				"extensions/Cargo/composer.json",
+				"extensions/CategoryTree/composer.json",
+				"extensions/CharInsert/composer.json",
+				"extensions/CheckUser/composer.json",
+				"extensions/Cite/composer.json",
+				"extensions/CiteThisPage/composer.json",
+				"extensions/CodeEditor/composer.json",
+				"extensions/CodeMirror/composer.json",
+				"extensions/ConfirmEdit/composer.json",
+				"extensions/ContributionScores/composer.json",
+				"extensions/CrawlerProtection/composer.json",
+				"extensions/DataMaps/composer.json",
+				"extensions/DeleteBatch/composer.json",
+				"extensions/DeleteUserPages/composer.json",
+				"extensions/DiscussionTools/composer.json",
+				"extensions/Echo/composer.json",
+				"extensions/Flow/composer.json",
+				"extensions/Gadgets/composer.json",
+				"extensions/HeadScript/composer.json",
+				"extensions/ImageMap/composer.json",
+				"extensions/InputBox/composer.json",
+				"extensions/JsonConfig/composer.json",
+				"extensions/LabeledSectionTransclusion/composer.json",
+				"extensions/LanguageParser/composer.json",
+				"extensions/Linter/composer.json",
+				"extensions/LoginNotify/composer.json",
+				"extensions/Loops/composer.json",
+				"extensions/Maintenance/composer.json",
+				"extensions/MassEditRegex/composer.json",
+				"extensions/Math/composer.json",
+				"extensions/MobileFrontend/composer.json",
+				"extensions/MsUpload/composer.json",
+				"extensions/MultiBoilerplate/composer.json",
+				"extensions/MultimediaViewer/composer.json",
+				"extensions/MyVariables/composer.json",
+				"extensions/Nuke/composer.json",
+				"extensions/OAuth/composer.json",
+				"extensions/PageImages/composer.json",
+				"extensions/ParserFunctions/composer.json",
+				"extensions/PdfHandler/composer.json",
+				"extensions/Poem/composer.json",
+				"extensions/RegexFun/composer.json",
+				"extensions/ReplaceText/composer.json",
+				"extensions/RevisionSlider/composer.json",
+				"extensions/RightFunctions/composer.json",
+				"extensions/Scribunto/composer.json",
+				"extensions/SecureLinkFixer/composer.json",
+				"extensions/Sentry/composer.json",
+				"extensions/SpamBlacklist/composer.json",
+				"extensions/SyntaxHighlight_GeSHi/composer.json",
+				"extensions/TabberNeue/composer.json",
+				"extensions/TemplateData/composer.json",
+				"extensions/TemplateStyles/composer.json",
+				"extensions/TextExtracts/composer.json",
+				"extensions/Thanks/composer.json",
+				"extensions/TitleBlacklist/composer.json",
+				"extensions/UniversalLanguageSelector/composer.json",
+				"extensions/Variables/composer.json",
+				"extensions/VipsScaler/composer.json",
+				"extensions/Widgets/composer.json",
+				"extensions/WikiEditor/composer.json",
+				"extensions/WikiSEO/composer.json"
+			]
+		}
+	}
+}
