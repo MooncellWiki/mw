@@ -22,8 +22,8 @@
 		}
 	],
 	"require": {
-		"mediawiki/semantic-media-wiki": "~7.3.0",
-		"mediawiki/semantic-result-formats": "~6.0.0",
+		"mediawiki/semantic-media-wiki": "~7.5.2",
+		"mediawiki/semantic-result-formats": "~6.0.2",
 		"universal-omega/dynamic-page-list3": "3.6.4",
 		"edwardspec/mediawiki-aws-s3": "0.13.1-p1"
 	},
@@ -35,7 +35,6 @@
 				"extensions/Cargo/composer.json",
 				"extensions/CategoryTree/composer.json",
 				"extensions/CharInsert/composer.json",
-				"extensions/CharInset/composer.json",
 				"extensions/CheckUser/composer.json",
 				"extensions/Cite/composer.json",
 				"extensions/CiteThisPage/composer.json",
@@ -74,7 +73,6 @@
 				"extensions/PinyinSort/composer.json",
 				"extensions/Poem/composer.json",
 				"extensions/RegexFun/composer.json",
-				"extensions/Renameuser/composer.json",
 				"extensions/ReplaceText/composer.json",
 				"extensions/RevisionSlider/composer.json",
 				"extensions/RightFunctions/composer.json",
