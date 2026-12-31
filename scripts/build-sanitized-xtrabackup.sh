@@ -132,6 +132,7 @@ abuse_filter_history
 abuse_filter_log
 archive
 filearchive
+log_search
 bot_passwords
 oathauth_devices
 oathauth_user_handles
@@ -249,12 +250,16 @@ comment content content_models slots slot_roles text revision page page_props
 page_restrictions pagelinks templatelinks imagelinks categorylinks category
 collation existencelinks externallinks iwlinks langlinks redirect linktarget
 protected_titles querycache querycache_info querycachetwo recentchanges logging
-log_search change_tag change_tag_def image oldimage file filerevision filetypes
+change_tag change_tag_def image oldimage file filerevision filetypes
 globaljsonlinks globaljsonlinks_target globaljsonlinks_wiki sites
 site_identifiers site_stats interwiki l10n_cache module_deps updatelog
 spritename spritename_rev spritesheet spritesheet_rev gift system_gift
 ajaxpoll_info ajaxpoll_vote oathauth_types
 "
+
+# Log types whose comments and params may carry sensitive/private moderation data
+# even when log_deleted / rc_deleted is 0.
+SENSITIVE_LOG_TYPES="'suppress','checkuser','oath','block','rights','newusers','renameuser','abusefilter'"
 
 # Conditional IP columns cleared on kept tables.
 # Format: "table:column:empty_sql_expr:nonempty_sql_cond"
@@ -312,7 +317,7 @@ emit_ns_title_rewrites() {
     return 0
 }
 
-emit_suppressed_comment_and_flag_redactions() {
+emit_suppressed_comment_and_row_redactions() {
     cat <<SQL
 DROP TEMPORARY TABLE IF EXISTS prts_suppressed_comment_ids;
 CREATE TEMPORARY TABLE prts_suppressed_comment_ids (
@@ -329,51 +334,71 @@ SQL
         printf 'INSERT IGNORE INTO prts_suppressed_comment_ids SELECT DISTINCT ar_comment_id FROM `%sarchive` WHERE (ar_deleted & 2) <> 0;\n' "$PFX"
     fi
     if table_exists logging && column_exists logging log_comment_id; then
-        printf 'INSERT IGNORE INTO prts_suppressed_comment_ids SELECT DISTINCT log_comment_id FROM `%slogging` WHERE (log_deleted & 2) <> 0 OR log_deleted <> 0;\n' "$PFX"
+        printf 'INSERT IGNORE INTO prts_suppressed_comment_ids SELECT DISTINCT log_comment_id FROM `%slogging` WHERE log_deleted <> 0 OR log_type IN (%s);\n' "$PFX" "$SENSITIVE_LOG_TYPES"
     fi
     if table_exists recentchanges && column_exists recentchanges rc_comment_id; then
-        printf 'INSERT IGNORE INTO prts_suppressed_comment_ids SELECT DISTINCT rc_comment_id FROM `%srecentchanges` WHERE (rc_deleted & 2) <> 0 OR rc_deleted <> 0;\n' "$PFX"
+        printf 'INSERT IGNORE INTO prts_suppressed_comment_ids SELECT DISTINCT rc_comment_id FROM `%srecentchanges` WHERE rc_deleted <> 0 OR rc_log_type IN (%s);\n' "$PFX" "$SENSITIVE_LOG_TYPES"
+    fi
+    if table_exists filearchive && column_exists filearchive fa_deleted_reason_id; then
+        printf 'INSERT IGNORE INTO prts_suppressed_comment_ids SELECT DISTINCT fa_deleted_reason_id FROM `%sfilearchive`;\n' "$PFX"
     fi
     if table_exists filearchive && column_exists filearchive fa_description_id; then
-        printf 'INSERT IGNORE INTO prts_suppressed_comment_ids SELECT DISTINCT fa_description_id FROM `%sfilearchive` WHERE (fa_deleted & 2) <> 0;\n' "$PFX"
+        printf 'INSERT IGNORE INTO prts_suppressed_comment_ids SELECT DISTINCT fa_description_id FROM `%sfilearchive`;\n' "$PFX"
     fi
     if table_exists oldimage && column_exists oldimage oi_description_id; then
         printf 'INSERT IGNORE INTO prts_suppressed_comment_ids SELECT DISTINCT oi_description_id FROM `%soldimage` WHERE (oi_deleted & 2) <> 0;\n' "$PFX"
     fi
     if table_exists filerevision && column_exists filerevision fr_description_id; then
-        printf 'INSERT IGNORE INTO prts_suppressed_comment_ids SELECT DISTINCT fr_description_id FROM `%sfilerevision` WHERE (fr_deleted & 2) <> 0;\n' "$PFX"
+        if table_exists file && column_exists file file_deleted && column_exists filerevision fr_file; then
+            printf 'INSERT IGNORE INTO prts_suppressed_comment_ids SELECT DISTINCT fr.fr_description_id FROM `%sfilerevision` fr LEFT JOIN `%sfile` f ON f.file_id = fr.fr_file WHERE fr.fr_deleted <> 0 OR IFNULL(f.file_deleted, 0) <> 0;\n' "$PFX" "$PFX"
+        else
+            printf 'INSERT IGNORE INTO prts_suppressed_comment_ids SELECT DISTINCT fr_description_id FROM `%sfilerevision` WHERE fr_deleted <> 0;\n' "$PFX"
+        fi
     fi
     cat <<SQL
 UPDATE \`${PFX}comment\` c
 JOIN prts_suppressed_comment_ids x ON x.comment_id = c.comment_id
-SET c.comment_text = '$REDACTED_MARKER', c.comment_data = NULL;
+SET c.comment_text = '$REDACTED_MARKER', c.comment_data = NULL
+WHERE c.comment_text <> '';
 DROP TEMPORARY TABLE prts_suppressed_comment_ids;
 SQL
+    if table_exists filerevision && column_exists filerevision fr_deleted; then
+        if table_exists file && column_exists file file_deleted && column_exists filerevision fr_file; then
+            printf 'DELETE fr FROM `%sfilerevision` fr LEFT JOIN `%sfile` f ON f.file_id = fr.fr_file WHERE fr.fr_deleted <> 0 OR IFNULL(f.file_deleted, 0) <> 0;\n' "$PFX" "$PFX"
+        else
+            printf 'DELETE FROM `%sfilerevision` WHERE fr_deleted <> 0;\n' "$PFX"
+        fi
+    fi
+    if table_exists file && column_exists file file_deleted; then
+        printf 'DELETE FROM `%sfile` WHERE file_deleted <> 0;\n' "$PFX"
+    fi
+    printf 'DELETE FROM `%slogging` WHERE log_deleted <> 0;\n' "$PFX"
+    if table_exists recentchanges && column_exists recentchanges rc_deleted; then
+        printf 'DELETE FROM `%srecentchanges` WHERE rc_deleted <> 0;\n' "$PFX"
+    fi
+    return 0
+}
+
+# Rewrites suppressed actors (& 4) to a valid placeholder actor ('Redacted')
+# AFTER Step 5 pseudonymizes real accounts (so 'Redacted' can never collide with
+# an existing real username), then clears remaining *_deleted flags on kept rows.
+emit_suppressed_actor_and_flag_cleanup() {
+    cat <<SQL
+INSERT IGNORE INTO \`${PFX}actor\` (actor_user, actor_name) VALUES (NULL, 'Redacted');
+SELECT actor_id INTO @redacted_actor_id
+FROM \`${PFX}actor\`
+WHERE actor_user IS NULL AND actor_name = 'Redacted'
+LIMIT 1;
+SQL
     if table_exists revision && column_exists revision rev_actor; then
-        printf 'UPDATE `%srevision` SET rev_actor = 0 WHERE (rev_deleted & 4) <> 0;\n' "$PFX"
+        printf 'UPDATE `%srevision` SET rev_actor = @redacted_actor_id WHERE (rev_deleted & 4) <> 0;\n' "$PFX"
     fi
     printf 'UPDATE `%srevision` SET rev_deleted = 0 WHERE rev_deleted <> 0;\n' "$PFX"
     if table_exists oldimage && column_exists oldimage oi_deleted; then
         if column_exists oldimage oi_actor; then
-            printf 'UPDATE `%soldimage` SET oi_actor = 0 WHERE (oi_deleted & 4) <> 0;\n' "$PFX"
+            printf 'UPDATE `%soldimage` SET oi_actor = @redacted_actor_id WHERE (oi_deleted & 4) <> 0;\n' "$PFX"
         fi
         printf 'UPDATE `%soldimage` SET oi_deleted = 0 WHERE oi_deleted <> 0;\n' "$PFX"
-    fi
-    if table_exists filerevision && column_exists filerevision fr_deleted; then
-        if column_exists filerevision fr_actor; then
-            printf 'UPDATE `%sfilerevision` SET fr_actor = 0 WHERE (fr_deleted & 4) <> 0;\n' "$PFX"
-        fi
-        printf 'UPDATE `%sfilerevision` SET fr_deleted = 0 WHERE fr_deleted <> 0;\n' "$PFX"
-    fi
-    if table_exists file && column_exists file file_deleted; then
-        printf 'UPDATE `%sfile` SET file_deleted = 0 WHERE file_deleted <> 0;\n' "$PFX"
-    fi
-    printf 'DELETE FROM `%slogging` WHERE log_deleted <> 0;\n' "$PFX"
-    if table_exists log_search; then
-        printf 'DELETE ls FROM `%slog_search` ls LEFT JOIN `%slogging` l ON l.log_id = ls.ls_log_id WHERE l.log_id IS NULL;\n' "$PFX" "$PFX"
-    fi
-    if table_exists recentchanges && column_exists recentchanges rc_deleted; then
-        printf 'DELETE FROM `%srecentchanges` WHERE rc_deleted <> 0;\n' "$PFX"
     fi
     return 0
 }
@@ -421,8 +446,20 @@ emit_deleted_flag_audits() {
     if table_exists file && column_exists file file_deleted; then
         printf "SELECT 'file_still_flagged_deleted', COUNT(*) FROM \`%sfile\` WHERE file_deleted <> 0;\n" "$PFX"
     fi
-    if table_exists log_search; then
-        printf "SELECT 'orphaned_log_search_rows', COUNT(*) FROM \`%slog_search\` ls LEFT JOIN \`%slogging\` l ON l.log_id = ls.ls_log_id WHERE l.log_id IS NULL;\n" "$PFX" "$PFX"
+    if table_exists revision && column_exists revision rev_actor; then
+        printf "SELECT 'dangling_revision_actor', COUNT(*) FROM \`%srevision\` r LEFT JOIN \`%sactor\` a ON a.actor_id = r.rev_actor WHERE a.actor_id IS NULL;\n" "$PFX" "$PFX"
+    fi
+    if table_exists oldimage && column_exists oldimage oi_actor; then
+        printf "SELECT 'dangling_oldimage_actor', COUNT(*) FROM \`%soldimage\` oi LEFT JOIN \`%sactor\` a ON a.actor_id = oi.oi_actor WHERE a.actor_id IS NULL;\n" "$PFX" "$PFX"
+    fi
+    if table_exists filerevision && column_exists filerevision fr_actor; then
+        printf "SELECT 'dangling_filerevision_actor', COUNT(*) FROM \`%sfilerevision\` fr LEFT JOIN \`%sactor\` a ON a.actor_id = fr.fr_actor WHERE a.actor_id IS NULL;\n" "$PFX" "$PFX"
+    fi
+    if table_exists logging && column_exists logging log_comment_id; then
+        printf "SELECT 'sensitive_logging_comments_unredacted', COUNT(*) FROM \`%slogging\` l JOIN \`%scomment\` c ON c.comment_id = l.log_comment_id WHERE l.log_type IN (%s) AND c.comment_text <> '' AND c.comment_text <> '%s';\n" "$PFX" "$PFX" "$SENSITIVE_LOG_TYPES" "$REDACTED_MARKER"
+    fi
+    if table_exists recentchanges && column_exists recentchanges rc_comment_id; then
+        printf "SELECT 'sensitive_rc_comments_unredacted', COUNT(*) FROM \`%srecentchanges\` rc JOIN \`%scomment\` c ON c.comment_id = rc.rc_comment_id WHERE rc.rc_log_type IN (%s) AND c.comment_text <> '' AND c.comment_text <> '%s';\n" "$PFX" "$PFX" "$SENSITIVE_LOG_TYPES" "$REDACTED_MARKER"
     fi
     return 0
 }
@@ -479,7 +516,7 @@ UPDATE ${PFX}text t JOIN prts_deleted_text_ids x ON x.old_id = t.old_id
 SET t.old_text = '$REDACTED_MARKER';
 DROP TEMPORARY TABLE prts_deleted_text_ids;
 
-$(emit_suppressed_comment_and_flag_redactions)
+$(emit_suppressed_comment_and_row_redactions)
 
 -- ---------------------------------------------------------------------------
 -- 3. Text rows no longer reachable from any live revision. Truncating archive
@@ -559,7 +596,15 @@ UPDATE ${PFX}actor
 SET actor_name = CASE
     WHEN actor_user IS NULL THEN CONCAT('Anonymous_', LPAD(actor_id, 8, '0'))
     ELSE CONCAT('User_', LPAD(actor_user, 6, '0'))
-END;
+END
+WHERE NOT (actor_user IS NULL AND actor_name = 'Redacted');
+
+-- ---------------------------------------------------------------------------
+-- 5b. Reassign suppressed actors (& 4) to a valid placeholder actor row
+--     ('Redacted') so MediaWiki's INNER JOIN actor queries keep working, then
+--     clear remaining *_deleted flags on kept revision/oldimage rows.
+-- ---------------------------------------------------------------------------
+$(emit_suppressed_actor_and_flag_cleanup)
 
 -- ---------------------------------------------------------------------------
 -- 6. Edit summaries. Pseudonymizing user and actor rows accomplishes nothing
@@ -624,7 +669,10 @@ WHERE CAST(user_name AS CHAR CHARACTER SET utf8mb4) NOT REGEXP _utf8mb4'^User_[0
    OR user_newpassword <> '' OR user_email_token IS NOT NULL;
 
 SELECT 'bad_actor_identity', COUNT(*) FROM ${PFX}actor
-WHERE CAST(actor_name AS CHAR CHARACTER SET utf8mb4) NOT REGEXP _utf8mb4'^(User_[0-9]{6}|Anonymous_[0-9]{8})\$';
+WHERE NOT (
+      (actor_user IS NOT NULL AND CAST(actor_name AS CHAR CHARACTER SET utf8mb4) REGEXP _utf8mb4'^User_[0-9]{6}\$')
+   OR (actor_user IS NULL AND CAST(actor_name AS CHAR CHARACTER SET utf8mb4) REGEXP _utf8mb4'^(Anonymous_[0-9]{8}|Redacted)\$')
+);
 
 SELECT 'bad_user_page_title', COUNT(*) FROM ${PFX}page WHERE page_namespace IN (2, 3)
 AND CAST(page_title AS CHAR CHARACTER SET utf8mb4) NOT REGEXP _utf8mb4'^Sanitized_[0-9a-f]{16}\$';
@@ -768,38 +816,60 @@ wait_for_mysql() {
 }
 
 load_table_inventory() {
-    existing_tables=$(mysql_in -N -e \
-        "SELECT table_name FROM information_schema.tables WHERE table_schema='$DB_NAME' AND table_type='BASE TABLE';")
+    if ! existing_tables=$(mysql_in -N -e \
+        "SELECT table_name FROM information_schema.tables WHERE table_schema='$DB_NAME' AND table_type='BASE TABLE';"); then
+        die "failed to query table inventory for schema $DB_NAME (fail-closed)"
+    fi
     [[ -n $existing_tables ]] || die "no tables found in schema $DB_NAME"
 }
 
 table_exists() {
+    [[ -n $existing_tables ]] || die "table_exists called before load_table_inventory (fail-closed)"
     grep -qxF "${PFX}$1" <<<"$existing_tables"
 }
 
 column_exists() {
+    [[ -n $existing_tables ]] || die "column_exists called before load_table_inventory (fail-closed)"
     local n
-    n=$(mysql_in -N -e "SELECT COUNT(*) FROM information_schema.columns
-        WHERE table_schema='$DB_NAME' AND table_name='${PFX}$1' AND column_name='$2';")
+    if ! n=$(mysql_in -N -e "SELECT COUNT(*) FROM information_schema.columns
+        WHERE table_schema='$DB_NAME' AND table_name='${PFX}$1' AND column_name='$2';"); then
+        die "column_exists MySQL query failed for ${PFX}$1.$2 (fail-closed)"
+    fi
+    if [[ ! $n =~ ^[0-9]+$ ]]; then
+        die "column_exists returned unexpected output for ${PFX}$1.$2: $n (fail-closed)"
+    fi
     [[ $n -gt 0 ]]
 }
 
 # Fails closed if any base table in $DB_NAME is not explicitly classified in
 # TRUNCATE_TABLES, KNOWN_SAFE_TABLES, or the smw_*/cargo_* prefixes.
+# When $PFX is non-empty, any table not starting with $PFX (e.g. an unprefixed
+# user_properties table in a prefixed database) is immediately rejected as
+# unclassified.
 check_unclassified_tables() {
     local report_file=${1:-}
-    local unclassified
+    local table_rows unclassified
+    if ! table_rows=$(mysql_in -N -e "SELECT table_name, IFNULL(table_rows, 0) FROM information_schema.tables
+        WHERE table_schema='$DB_NAME' AND table_type='BASE TABLE' ORDER BY table_name;"); then
+        die "check_unclassified_tables MySQL query failed for schema $DB_NAME (fail-closed)"
+    fi
     unclassified=$(
-        mysql_in -N -e "SELECT table_name, IFNULL(table_rows, 0) FROM information_schema.tables
-            WHERE table_schema='$DB_NAME' AND table_type='BASE TABLE' ORDER BY table_name;" |
         while IFS=$'\t' read -r full rows; do
             [[ -z $full ]] && continue
-            bare=${full#"$PFX"}
+            if [[ -n $PFX ]]; then
+                if [[ $full != "${PFX}"* ]]; then
+                    printf '%s\t%s\n' "$full" "$rows"
+                    continue
+                fi
+                bare=${full#"$PFX"}
+            else
+                bare=$full
+            fi
             grep -qxF "$bare" <<<"$TRUNCATE_TABLES" && continue
             grep -qwF "$bare" <<<"$KNOWN_SAFE_TABLES" && continue
             [[ $bare == smw_* || $bare == cargo_* ]] && continue
             printf '%s\t%s\n' "$full" "$rows"
-        done
+        done <<<"$table_rows"
     )
     if [[ -n $report_file ]]; then
         {
