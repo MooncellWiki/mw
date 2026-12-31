@@ -12,11 +12,8 @@ ARG PHP_IMAGE=ghcr.io/mooncellwiki/php:latest
 # ---------------------------------------------------------------------------
 FROM ${PHP_IMAGE} AS deps
 WORKDIR /srv
-# OAuth 扩展引入的 league/oauth2-server 是 wikimedia 的 git 仓库按提交固定的，锁文件里只有 git 源、没有 zip 包，
-# composer 要用 git 拉。PHP 镜像里没有 git，只在这个阶段装，运行镜像里不带。
-RUN apt-get update \
- && apt-get install -y --no-install-recommends git \
- && rm -rf /var/lib/apt/lists/*
+# 锁文件里所有依赖（含 OAuth REL1_47 的 league/oauth2-server 9.5.0 及 package 源扩展）
+# 均通过 dist 压缩包安装，此阶段无需 git。
 COPY composer.json composer.lock composer.local.json ./
 COPY includes/Composer ./includes/Composer
 COPY extensions ./extensions
@@ -26,19 +23,26 @@ COPY extensions ./extensions
 # SMW、sentry 等会升到约束允许的最新版、不按锁文件，工作目录里的锁文件也被改写。
 # 所以先 --no-autoloader 装：没有 autoload dump，插件不合并、记不下依赖，也就不跑那次 update；
 # 再单独 dump-autoload，这时插件已在 vendor 里，照常合并各扩展的 autoload。
-# 最后拿装之前存下的锁文件逐个包核对 vendor 的版本，不一致就让构建失败。
+# 最后拿装之前存下的锁文件逐个包核对 vendor 的 (version, source.reference, dist.url)，不一致就让构建失败。
 RUN cp composer.lock /tmp/composer.lock \
  && composer install --no-dev --no-interaction --no-progress --no-autoloader \
  && composer dump-autoload --no-dev --no-interaction --optimize \
  && php -r ' \
-      $versions = fn ( $packages ) => array_column( $packages, "version", "name" ); \
-      $locked = $versions( json_decode( file_get_contents( "/tmp/composer.lock" ), true )["packages"] ); \
-      $installed = $versions( json_decode( file_get_contents( "vendor/composer/installed.json" ), true )["packages"] ); \
+      $meta = fn ( $packages ) => array_reduce( $packages, static function ( $acc, $p ) { \
+        $acc[$p["name"]] = [ \
+          "version" => $p["version"] ?? null, \
+          "source_reference" => $p["source"]["reference"] ?? null, \
+          "dist_url" => $p["dist"]["url"] ?? null, \
+        ]; \
+        return $acc; \
+      }, [] ); \
+      $locked = $meta( json_decode( file_get_contents( "/tmp/composer.lock" ), true )["packages"] ); \
+      $installed = $meta( json_decode( file_get_contents( "vendor/composer/installed.json" ), true )["packages"] ); \
       ksort( $locked ); ksort( $installed ); \
       if ( $locked !== $installed ) { \
         foreach ( array_unique( array_merge( array_keys( $locked ), array_keys( $installed ) ) ) as $name ) { \
           if ( ( $locked[$name] ?? null ) !== ( $installed[$name] ?? null ) ) { \
-            fprintf( STDERR, "%s: composer.lock %s, vendor %s\n", $name, $locked[$name] ?? "-", $installed[$name] ?? "-" ); \
+            fprintf( STDERR, "%s: composer.lock %s, vendor %s\n", $name, json_encode( $locked[$name] ?? null ), json_encode( $installed[$name] ?? null ) ); \
           } \
         } \
         exit( 1 ); \

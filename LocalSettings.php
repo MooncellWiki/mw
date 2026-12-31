@@ -27,7 +27,6 @@ $wgNamespaceRobotPolicies[NS_USER_TALK] = 'noindex';
 $wgNamespaceRobotPolicies[NS_SPECIAL] = 'noindex';
 
 $wgScriptPath = "";
-$wgScriptExtension = ".php";
 $wgArticlePath = "/w/$1";
 $wgUsePathInfo = true;
 $wgFavicon = "/public/favicon.ico";
@@ -75,14 +74,6 @@ $wgUseInstantCommons = false;
 # with MediaWiki developers to help guide future development efforts.
 $wgPingback = false;
 
-## If you use ImageMagick (or any other shell command) on a
-## Linux server, this will need to be set to the name of an
-## available UTF-8 locale. This should ideally be set to an English
-## language locale so that the behaviour of C library functions will
-## be consistent with typical installations. Use $wgLanguageCode to
-## localise the wiki.
-$wgShellLocale = "C.UTF-8";
-
 ## Set $wgCacheDirectory to a writable directory on the web server
 ## to make your wiki go slightly faster. The directory should not
 ## be publicly accessible from the web.
@@ -114,7 +105,7 @@ $wgNamespacesWithSubpages[NS_MAIN] = true;
 $wgAllowUserCss = true;
 $wgAllowUserJs = true;
 $wgAllowSiteCSSOnRestrictedPages = true;
-$wgAllowImageTag = true;
+# 原始 <img> 标签与 loading 属性通过 includes/Parser/Sanitizer.php 补丁放行（$wgAllowImageTag 已于核心移除）。
 $wgAllowExternalImages = false;
 $wgEnableImageWhitelist = true;
 $wgRestrictDisplayTitle = false;
@@ -258,6 +249,9 @@ $wgExternalLinkTarget = '_blank';
 $wgNativeImageLazyLoading = true;
 
 $wgSVGNativeRendering = true;
+# MW 1.47 起 SvgHandler 在检查 $wgSVGNativeRendering === true 之前先检查 $wgSVGNativeRenderingSizeLimit（默认 50 KiB），
+# 超过阈值会回退到光栅化并调用被 php.ini 禁用的 symlink() 导致 fatal；设为 0 禁用大小上限、始终走浏览器原生渲染。
+$wgSVGNativeRenderingSizeLimit = 0;
 
 # Enabled skins.
 # The following skins were automatically enabled:
@@ -329,7 +323,6 @@ wfLoadExtension('TitleBlacklist');
 wfLoadExtension('WikiEditor');
 wfLoadExtension('Scribunto');
 $wgScribuntoDefaultEngine = 'luasandbox';
-$wgScribuntoUseGeSHi = true;
 $wgScribuntoUseCodeEditor = true;
 
 # StructuredDiscussions
@@ -384,9 +377,7 @@ $wgMSU_checkAutoCat = true; // Whether the checkbox for adding a category to a p
 $wgMSU_useMsLinks = false; // Insert links in Extension:MsLinks style?
 $wgMSU_confirmReplace = true; // Show the "Replace file?" checkbox
 $wgMSU_imgParams = '400px'; // Any image parameter(s), delimited by pipes, e.g., {width}px, left, right, center, none, border, frameless, frame, thumb etc.
-$wgEnableWriteAPI = true; // Enable the API
 $wgEnableUploads = true; // Enable uploads
-$wgAllowJavaUploads = true; // Solves problem with Office 2007 and newer files (docx, xlsx, etc.)
 $wgFileExtensions = array('png', 'gif', 'jpg', 'jpeg', 'doc', 'xls', 'pdf', 'ppt', 'tiff', 'bmp', 'docx', 'xlsx', 'pptx', 'gif', 'mp3', 'ogg', 'ogx', 'wav', 'csv', 'svg');
 //$wgVerifyMimeType = false; // mw会觉得某些语音mimetype是application/php
 
@@ -468,7 +459,6 @@ wfLoadExtension('LabeledSectionTransclusion');
 
 # MultiBoilerplate
 wfLoadExtension('MultiBoilerplate');
-$wgMultiBoilerplateDiplaySpecialPage = true;
 
 # Tabber
 # wfLoadExtension( 'Tabber' );

@@ -134,6 +134,7 @@ archive
 filearchive
 bot_passwords
 oathauth_devices
+oathauth_user_handles
 oauth2_access_tokens
 oauth_accepted_consumer
 oauth_registered_consumer
@@ -147,6 +148,10 @@ cu_useragent_clienthints_map
 cuci_temp_edit
 cuci_user
 cuci_wiki_map
+cusi_case
+cusi_case_property
+cusi_signal
+cusi_user
 echo_email_batch
 echo_event
 echo_notification
@@ -156,7 +161,16 @@ echo_push_topic
 echo_target_page
 echo_unread_wikis
 watchlist_expiry
+watchlist_label
+watchlist_label_member
 watchlist
+loginnotify_seen_net
+linter
+discussiontools_subscription
+discussiontools_items
+discussiontools_item_ids
+discussiontools_item_pages
+discussiontools_item_revisions
 user_properties
 user_profile
 user_board
@@ -202,6 +216,7 @@ pagelinks:pl_from
 templatelinks:tl_from
 imagelinks:il_from
 categorylinks:cl_from
+existencelinks:exl_from
 externallinks:el_from
 iwlinks:iwl_from
 langlinks:ll_from
@@ -220,22 +235,33 @@ querycache:qc_title:qc_namespace
 querycachetwo:qcc_title:qcc_namespace
 querycachetwo:qcc_titletwo:qcc_namespacetwo
 redirect:rd_title:rd_namespace
+globaljsonlinks:gjl_title:gjl_namespace
+globaljsonlinks_target:gjlt_title:gjlt_namespace
 smw_object_ids:smw_title:smw_namespace
 smw_fpt_redi:s_title:s_namespace
 "
 
 # Known-safe: wiki content, game data, schema metadata, rebuildable caches. Listed
-# so that step 5b can report any table belonging to none of these groups.
+# so that step 5b fails closed if any table belongs to none of these groups.
 KNOWN_SAFE_TABLES="
 actor user user_groups user_former_groups user_newtalk user_autocreate_serial
 comment content content_models slots slot_roles text revision page page_props
 page_restrictions pagelinks templatelinks imagelinks categorylinks category
-externallinks iwlinks langlinks redirect linktarget protected_titles
-querycache querycache_info querycachetwo recentchanges logging log_search
-change_tag change_tag_def image oldimage sites site_identifiers site_stats
-interwiki l10n_cache module_deps updatelog spritename spritename_rev
-spritesheet spritesheet_rev gift system_gift ajaxpoll_info ajaxpoll_vote
-oathauth_types
+collation existencelinks externallinks iwlinks langlinks redirect linktarget
+protected_titles querycache querycache_info querycachetwo recentchanges logging
+log_search change_tag change_tag_def image oldimage file filerevision filetypes
+globaljsonlinks globaljsonlinks_target globaljsonlinks_wiki sites
+site_identifiers site_stats interwiki l10n_cache module_deps updatelog
+spritename spritename_rev spritesheet spritesheet_rev gift system_gift
+ajaxpoll_info ajaxpoll_vote oathauth_types
+"
+
+# Conditional IP columns cleared on kept tables.
+# Format: "table:column:empty_sql_expr:nonempty_sql_cond"
+IP_COLUMNS="
+recentchanges:rc_ip:'':rc_ip <> ''
+ajaxpoll_vote:poll_ip:NULL:poll_ip IS NOT NULL
+user_newtalk:user_ip:'':user_ip <> ''
 "
 
 emit_truncates() {
@@ -286,6 +312,121 @@ emit_ns_title_rewrites() {
     return 0
 }
 
+emit_suppressed_comment_and_flag_redactions() {
+    cat <<SQL
+DROP TEMPORARY TABLE IF EXISTS prts_suppressed_comment_ids;
+CREATE TEMPORARY TABLE prts_suppressed_comment_ids (
+    comment_id BIGINT UNSIGNED NOT NULL PRIMARY KEY
+) ENGINE=InnoDB;
+SQL
+    if table_exists revision && column_exists revision rev_comment_id; then
+        printf 'INSERT IGNORE INTO prts_suppressed_comment_ids SELECT DISTINCT rev_comment_id FROM `%srevision` WHERE (rev_deleted & 2) <> 0;\n' "$PFX"
+    fi
+    if table_exists revision_comment_temp && column_exists revision_comment_temp revcomment_comment_id; then
+        printf 'INSERT IGNORE INTO prts_suppressed_comment_ids SELECT DISTINCT rct.revcomment_comment_id FROM `%srevision_comment_temp` rct JOIN `%srevision` r ON r.rev_id = rct.revcomment_rev WHERE (r.rev_deleted & 2) <> 0;\n' "$PFX" "$PFX"
+    fi
+    if table_exists archive && column_exists archive ar_comment_id; then
+        printf 'INSERT IGNORE INTO prts_suppressed_comment_ids SELECT DISTINCT ar_comment_id FROM `%sarchive` WHERE (ar_deleted & 2) <> 0;\n' "$PFX"
+    fi
+    if table_exists logging && column_exists logging log_comment_id; then
+        printf 'INSERT IGNORE INTO prts_suppressed_comment_ids SELECT DISTINCT log_comment_id FROM `%slogging` WHERE (log_deleted & 2) <> 0 OR log_deleted <> 0;\n' "$PFX"
+    fi
+    if table_exists recentchanges && column_exists recentchanges rc_comment_id; then
+        printf 'INSERT IGNORE INTO prts_suppressed_comment_ids SELECT DISTINCT rc_comment_id FROM `%srecentchanges` WHERE (rc_deleted & 2) <> 0 OR rc_deleted <> 0;\n' "$PFX"
+    fi
+    if table_exists filearchive && column_exists filearchive fa_description_id; then
+        printf 'INSERT IGNORE INTO prts_suppressed_comment_ids SELECT DISTINCT fa_description_id FROM `%sfilearchive` WHERE (fa_deleted & 2) <> 0;\n' "$PFX"
+    fi
+    if table_exists oldimage && column_exists oldimage oi_description_id; then
+        printf 'INSERT IGNORE INTO prts_suppressed_comment_ids SELECT DISTINCT oi_description_id FROM `%soldimage` WHERE (oi_deleted & 2) <> 0;\n' "$PFX"
+    fi
+    if table_exists filerevision && column_exists filerevision fr_description_id; then
+        printf 'INSERT IGNORE INTO prts_suppressed_comment_ids SELECT DISTINCT fr_description_id FROM `%sfilerevision` WHERE (fr_deleted & 2) <> 0;\n' "$PFX"
+    fi
+    cat <<SQL
+UPDATE \`${PFX}comment\` c
+JOIN prts_suppressed_comment_ids x ON x.comment_id = c.comment_id
+SET c.comment_text = '$REDACTED_MARKER', c.comment_data = NULL;
+DROP TEMPORARY TABLE prts_suppressed_comment_ids;
+SQL
+    if table_exists revision && column_exists revision rev_actor; then
+        printf 'UPDATE `%srevision` SET rev_actor = 0 WHERE (rev_deleted & 4) <> 0;\n' "$PFX"
+    fi
+    printf 'UPDATE `%srevision` SET rev_deleted = 0 WHERE rev_deleted <> 0;\n' "$PFX"
+    if table_exists oldimage && column_exists oldimage oi_deleted; then
+        if column_exists oldimage oi_actor; then
+            printf 'UPDATE `%soldimage` SET oi_actor = 0 WHERE (oi_deleted & 4) <> 0;\n' "$PFX"
+        fi
+        printf 'UPDATE `%soldimage` SET oi_deleted = 0 WHERE oi_deleted <> 0;\n' "$PFX"
+    fi
+    if table_exists filerevision && column_exists filerevision fr_deleted; then
+        if column_exists filerevision fr_actor; then
+            printf 'UPDATE `%sfilerevision` SET fr_actor = 0 WHERE (fr_deleted & 4) <> 0;\n' "$PFX"
+        fi
+        printf 'UPDATE `%sfilerevision` SET fr_deleted = 0 WHERE fr_deleted <> 0;\n' "$PFX"
+    fi
+    if table_exists file && column_exists file file_deleted; then
+        printf 'UPDATE `%sfile` SET file_deleted = 0 WHERE file_deleted <> 0;\n' "$PFX"
+    fi
+    printf 'DELETE FROM `%slogging` WHERE log_deleted <> 0;\n' "$PFX"
+    if table_exists log_search; then
+        printf 'DELETE ls FROM `%slog_search` ls LEFT JOIN `%slogging` l ON l.log_id = ls.ls_log_id WHERE l.log_id IS NULL;\n' "$PFX" "$PFX"
+    fi
+    if table_exists recentchanges && column_exists recentchanges rc_deleted; then
+        printf 'DELETE FROM `%srecentchanges` WHERE rc_deleted <> 0;\n' "$PFX"
+    fi
+    return 0
+}
+
+emit_ip_redactions() {
+    local spec table col empty_val _cond
+    while IFS= read -r spec; do
+        [[ -z $spec ]] && continue
+        IFS=: read -r table col empty_val _cond <<<"$spec"
+        table_exists "$table" || continue
+        column_exists "$table" "$col" || continue
+        printf 'UPDATE `%s%s` SET `%s` = %s;\n' "$PFX" "$table" "$col" "$empty_val"
+    done <<<"$IP_COLUMNS"
+    return 0
+}
+
+emit_ip_audit() {
+    local spec table col _empty_val cond first=1
+    printf "SELECT 'remaining_ip',\n"
+    while IFS= read -r spec; do
+        [[ -z $spec ]] && continue
+        IFS=: read -r table col _empty_val cond <<<"$spec"
+        table_exists "$table" || continue
+        column_exists "$table" "$col" || continue
+        [[ $first -eq 1 ]] && first=0 || printf ' +\n'
+        printf '    (SELECT COUNT(*) FROM `%s%s` WHERE %s)' "$PFX" "$table" "$cond"
+    done <<<"$IP_COLUMNS"
+    [[ $first -eq 1 ]] && printf '    0'
+    printf ';\n'
+    return 0
+}
+
+emit_deleted_flag_audits() {
+    printf "SELECT 'revisions_still_flagged_deleted', COUNT(*) FROM \`%srevision\` WHERE rev_deleted <> 0;\n" "$PFX"
+    printf "SELECT 'logging_still_flagged_deleted', COUNT(*) FROM \`%slogging\` WHERE log_deleted <> 0;\n" "$PFX"
+    if table_exists recentchanges && column_exists recentchanges rc_deleted; then
+        printf "SELECT 'recentchanges_still_flagged_deleted', COUNT(*) FROM \`%srecentchanges\` WHERE rc_deleted <> 0;\n" "$PFX"
+    fi
+    if table_exists oldimage && column_exists oldimage oi_deleted; then
+        printf "SELECT 'oldimage_still_flagged_deleted', COUNT(*) FROM \`%soldimage\` WHERE oi_deleted <> 0;\n" "$PFX"
+    fi
+    if table_exists filerevision && column_exists filerevision fr_deleted; then
+        printf "SELECT 'filerevision_still_flagged_deleted', COUNT(*) FROM \`%sfilerevision\` WHERE fr_deleted <> 0;\n" "$PFX"
+    fi
+    if table_exists file && column_exists file file_deleted; then
+        printf "SELECT 'file_still_flagged_deleted', COUNT(*) FROM \`%sfile\` WHERE file_deleted <> 0;\n" "$PFX"
+    fi
+    if table_exists log_search; then
+        printf "SELECT 'orphaned_log_search_rows', COUNT(*) FROM \`%slog_search\` ls LEFT JOIN \`%slogging\` l ON l.log_id = ls.ls_log_id WHERE l.log_id IS NULL;\n" "$PFX" "$PFX"
+    fi
+    return 0
+}
+
 emit_sanitize_sql() {
     cat <<SQL
 -- Run only against an isolated copy. Never run against the production snapshot.
@@ -316,9 +457,13 @@ SET t.old_text = '$REDACTED_MARKER';
 DROP TEMPORARY TABLE prts_private_text_ids;
 
 -- ---------------------------------------------------------------------------
--- 2. Content of revisions hidden by RevisionDelete or Oversight. MediaWiki
---    enforces rev_deleted in the application layer only; the text row stays
---    fully readable to anyone holding the database.
+-- 2. Content, comments, and user references hidden by RevisionDelete or
+--    Oversight. MediaWiki enforces *_deleted in the application layer only;
+--    the underlying text and comment rows remain fully readable in SQL.
+--    Suppressed comments (rev_deleted & 2, ar_deleted & 2, log_deleted & 2,
+--    rc_deleted & 2, file/oldimage/filerevision & 2) and suppressed actors
+--    (& 4) MUST be redacted before *_deleted flags are cleared or rows are
+--    deleted/truncated.
 -- ---------------------------------------------------------------------------
 DROP TEMPORARY TABLE IF EXISTS prts_deleted_text_ids;
 CREATE TEMPORARY TABLE prts_deleted_text_ids (
@@ -334,8 +479,7 @@ UPDATE ${PFX}text t JOIN prts_deleted_text_ids x ON x.old_id = t.old_id
 SET t.old_text = '$REDACTED_MARKER';
 DROP TEMPORARY TABLE prts_deleted_text_ids;
 
-UPDATE ${PFX}revision SET rev_deleted = 0 WHERE rev_deleted <> 0;
-DELETE FROM ${PFX}logging WHERE log_deleted <> 0;
+$(emit_suppressed_comment_and_flag_redactions)
 
 -- ---------------------------------------------------------------------------
 -- 3. Text rows no longer reachable from any live revision. Truncating archive
@@ -363,19 +507,36 @@ DROP TEMPORARY TABLE prts_live_text_ids;
 -- ---------------------------------------------------------------------------
 $(emit_ns_title_rewrites)
 
--- Hashing log_title is not enough: log_params carries the old and new titles of
--- every page move as serialized PHP, so moving a user page records the real
--- account name there. This wiki uses localized namespace names, so the prefix
--- test has to cover them as well as the canonical English ones.
+-- Hashing log_title / rc_title is not enough: log_params and rc_params carry
+-- serialized PHP parameters (move targets, userrights/block/renameuser targets,
+-- and occasionally IPs or e-mail addresses). Clear both logging.log_params and
+-- recentchanges.rc_params whenever they belong to user namespaces, sensitive
+-- log types, or match localized user-namespace prefixes / IPs / e-mails.
 UPDATE ${PFX}logging SET log_params = ''
 WHERE log_namespace IN (2, 3)
+   OR log_type IN ('block', 'rights', 'newusers', 'renameuser', 'suppress', 'checkuser', 'abusefilter', 'oath')
    OR log_params LIKE '%User:%'
    OR log_params LIKE '%User talk:%'
    OR log_params LIKE '%User_talk:%'
    OR log_params LIKE '%用户:%'
    OR log_params LIKE '%用戶:%'
    OR log_params LIKE '%用户讨论:%'
-   OR log_params LIKE '%用戶討論:%';
+   OR log_params LIKE '%用戶討論:%'
+   OR CAST(log_params AS CHAR CHARACTER SET utf8mb4) REGEXP _utf8mb4'[0-9]{1,3}[.][0-9]{1,3}[.][0-9]{1,3}[.][0-9]{1,3}'
+   OR CAST(log_params AS CHAR CHARACTER SET utf8mb4) REGEXP _utf8mb4'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+[.][A-Za-z]{2,}';
+
+UPDATE ${PFX}recentchanges SET rc_params = ''
+WHERE rc_namespace IN (2, 3)
+   OR rc_log_type IN ('block', 'rights', 'newusers', 'renameuser', 'suppress', 'checkuser', 'abusefilter', 'oath')
+   OR rc_params LIKE '%User:%'
+   OR rc_params LIKE '%User talk:%'
+   OR rc_params LIKE '%User_talk:%'
+   OR rc_params LIKE '%用户:%'
+   OR rc_params LIKE '%用戶:%'
+   OR rc_params LIKE '%用户讨论:%'
+   OR rc_params LIKE '%用戶討論:%'
+   OR CAST(rc_params AS CHAR CHARACTER SET utf8mb4) REGEXP _utf8mb4'[0-9]{1,3}[.][0-9]{1,3}[.][0-9]{1,3}[.][0-9]{1,3}'
+   OR CAST(rc_params AS CHAR CHARACTER SET utf8mb4) REGEXP _utf8mb4'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+[.][A-Za-z]{2,}';
 
 -- ---------------------------------------------------------------------------
 -- 4b. Link and property rows extracted from user-namespace page content.
@@ -420,11 +581,10 @@ WHERE comment_text LIKE '%[[User:%'
    OR CAST(comment_text AS CHAR CHARACTER SET utf8mb4) REGEXP _utf8mb4'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+[.][A-Za-z]{2,}';
 
 -- ---------------------------------------------------------------------------
--- 7. Remaining IP columns on tables that are kept.
+-- 7. Remaining IP columns on tables that are kept (conditional on table/column
+--    existence so fresh MW 1.47 schemas without legacy ajaxpoll_vote succeed).
 -- ---------------------------------------------------------------------------
-UPDATE ${PFX}recentchanges SET rc_ip = '';
-UPDATE ${PFX}ajaxpoll_vote SET poll_ip = NULL;
-UPDATE ${PFX}user_newtalk SET user_ip = '';
+$(emit_ip_redactions)
 
 -- ---------------------------------------------------------------------------
 -- 8. Bulk removals.
@@ -456,7 +616,7 @@ emit_audit_sql() {
     local include_accounts=${1:-1}
     cat <<SQL
 SELECT 'unexpected_schema', COUNT(*) FROM information_schema.schemata
-WHERE schema_name NOT IN ('ak', 'information_schema', 'mysql', 'performance_schema', 'sys');
+WHERE schema_name NOT IN ('$DB_NAME', 'information_schema', 'mysql', 'performance_schema', 'sys');
 
 SELECT 'bad_user_identity', COUNT(*) FROM ${PFX}user
 WHERE CAST(user_name AS CHAR CHARACTER SET utf8mb4) NOT REGEXP _utf8mb4'^User_[0-9]{6}\$'
@@ -496,7 +656,7 @@ WHERE x.old_id IS NULL;
 
 DROP TEMPORARY TABLE prts_audit_live_ids;
 
-SELECT 'revisions_still_flagged_deleted', COUNT(*) FROM ${PFX}revision WHERE rev_deleted <> 0;
+$(emit_deleted_flag_audits)
 
 SELECT 'comments_with_identity', COUNT(*) FROM ${PFX}comment
 WHERE comment_text LIKE '%[[User:%' OR comment_text LIKE '%[[user:%'
@@ -509,19 +669,33 @@ WHERE comment_text LIKE '%[[User:%' OR comment_text LIKE '%[[user:%'
 SELECT 'external_store_addresses', COUNT(*) FROM ${PFX}content
 WHERE content_address NOT LIKE 'tt:%';
 
-SELECT 'logging_params_with_user_title', COUNT(*) FROM ${PFX}logging
-WHERE log_namespace IN (2, 3) AND log_params <> ''
+SELECT 'logging_params_with_sensitive_data', COUNT(*) FROM ${PFX}logging
+WHERE log_params IS NOT NULL AND log_params <> '' AND (
+      log_namespace IN (2, 3)
+   OR log_type IN ('block', 'rights', 'newusers', 'renameuser', 'suppress', 'checkuser', 'abusefilter', 'oath')
    OR log_params LIKE '%User:%' OR log_params LIKE '%User talk:%'
    OR log_params LIKE '%User_talk:%' OR log_params LIKE '%用户:%'
    OR log_params LIKE '%用戶:%' OR log_params LIKE '%用户讨论:%'
-   OR log_params LIKE '%用戶討論:%';
+   OR log_params LIKE '%用戶討論:%'
+   OR CAST(log_params AS CHAR CHARACTER SET utf8mb4) REGEXP _utf8mb4'[0-9]{1,3}[.][0-9]{1,3}[.][0-9]{1,3}[.][0-9]{1,3}'
+   OR CAST(log_params AS CHAR CHARACTER SET utf8mb4) REGEXP _utf8mb4'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+[.][A-Za-z]{2,}'
+);
+
+SELECT 'recentchanges_params_with_sensitive_data', COUNT(*) FROM ${PFX}recentchanges
+WHERE rc_params IS NOT NULL AND rc_params <> '' AND (
+      rc_namespace IN (2, 3)
+   OR rc_log_type IN ('block', 'rights', 'newusers', 'renameuser', 'suppress', 'checkuser', 'abusefilter', 'oath')
+   OR rc_params LIKE '%User:%' OR rc_params LIKE '%User talk:%'
+   OR rc_params LIKE '%User_talk:%' OR rc_params LIKE '%用户:%'
+   OR rc_params LIKE '%用戶:%' OR rc_params LIKE '%用户讨论:%'
+   OR rc_params LIKE '%用戶討論:%'
+   OR CAST(rc_params AS CHAR CHARACTER SET utf8mb4) REGEXP _utf8mb4'[0-9]{1,3}[.][0-9]{1,3}[.][0-9]{1,3}[.][0-9]{1,3}'
+   OR CAST(rc_params AS CHAR CHARACTER SET utf8mb4) REGEXP _utf8mb4'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+[.][A-Za-z]{2,}'
+);
 
 $(emit_derived_link_audit)
 
-SELECT 'remaining_ip',
-    (SELECT COUNT(*) FROM ${PFX}recentchanges WHERE rc_ip <> '') +
-    (SELECT COUNT(*) FROM ${PFX}ajaxpoll_vote WHERE poll_ip IS NOT NULL) +
-    (SELECT COUNT(*) FROM ${PFX}user_newtalk WHERE user_ip <> '');
+$(emit_ip_audit)
 
 $(emit_truncate_audit)
 
@@ -555,112 +729,6 @@ emit_truncate_audit() {
     printf ';\n'
     return 0
 }
-
-# ---------------------------------------------------------------------------
-# Argument handling
-# ---------------------------------------------------------------------------
-
-if [[ ${1:-} == '-h' || ${1:-} == '--help' ]]; then
-    usage
-    exit 0
-fi
-
-[[ $# -ge 2 && $# -le 3 ]] || {
-    usage >&2
-    exit 2
-}
-
-# realpath -m is a GNU extension: it canonicalizes a path whose final component
-# does not exist yet, which is exactly what OUTPUT_DIR is. BSD realpath (macOS)
-# has no such flag and fails outright, so resolve the parent and re-append.
-abs_path() {
-    local p=$1 dir base
-    case $p in
-        /*) ;;
-        *) p="$PWD/$p" ;;
-    esac
-    dir=$(dirname "$p")
-    base=$(basename "$p")
-    if [[ -d $dir ]]; then
-        printf '%s/%s\n' "$(cd "$dir" && pwd -P)" "$base"
-    else
-        printf '%s\n' "$p"
-    fi
-}
-
-backup_dir=$(realpath "$1")
-key_file=$(realpath "$2")
-if [[ $# -eq 3 ]]; then
-    output_dir=$(abs_path "$3")
-else
-    output_dir=$(abs_path "prts-sanitized-$(date '+%F-%H%M%S')")
-fi
-
-[[ -d $backup_dir ]] || die "backup directory does not exist: $backup_dir"
-[[ -f $key_file ]] || die "encryption key file does not exist: $key_file"
-[[ -r $key_file ]] || die "encryption key file is not readable: $key_file"
-[[ -s $key_file ]] || die "encryption key file is empty: $key_file"
-[[ ! -e $output_dir ]] || die "output path already exists: $output_dir"
-command -v docker >/dev/null || die "docker is required"
-docker info >/dev/null 2>&1 || die "docker daemon is not available"
-command -v zstd >/dev/null || die "zstd is required (used to compress the logical dump)"
-
-chunk_count=$(find "$backup_dir" -type f -name '*.00000000000000000000' -print | wc -l)
-[[ $chunk_count -gt 0 ]] || die "no xbcloud chunk files found under $backup_dir"
-
-case "$output_dir" in
-    /|/home|/home/*/Documents)
-        die "refusing unsafe output path: $output_dir"
-        ;;
-esac
-
-PFX=${DB_PREFIX-ak}
-DB_NAME=${DB_NAME-ak}
-REDACTED_MARKER='[content removed from contributor snapshot]'
-
-run_id="${$}-$(date +%s)"
-scratch_container="prts-sanitize-scratch-$run_id"
-fresh_container="prts-sanitize-fresh-$run_id"
-verify_container="prts-sanitize-verify-$run_id"
-work_dir="$output_dir/work"
-# The three MySQL datadirs live in Docker named volumes rather than under
-# OUTPUT_DIR. Two reasons. A datadir on a case-insensitive filesystem is stamped
-# lower_case_table_names=2, and since MediaWiki ships mixed-case table names
-# (akFlowThread) the resulting backup cannot start on a normal Linux host at all;
-# a volume is backed by the Linux VM's own filesystem, which is always case
-# sensitive. And on Docker Desktop a bind-mounted datadir goes through a
-# userspace file-sharing layer that makes a multi-gigabyte InnoDB restore
-# unbearably slow. Only the release directory, which holds inert .zst files, is
-# bind mounted.
-scratch_vol="prts-sanitize-scratch-$run_id"
-fresh_vol="prts-sanitize-fresh-$run_id"
-verify_vol="prts-sanitize-verify-$run_id"
-release_dir="$output_dir/xtrabackup"
-runtime_key="$work_dir/encryption-key"
-dump_file="$work_dir/ak-sanitized.sql.zst"
-release_tar="$output_dir/prts-ak-sanitized.xtrabackup.tar"
-
-cleanup() {
-    docker rm -f "$scratch_container" "$fresh_container" "$verify_container" >/dev/null 2>&1 || true
-    if [[ ${KEEP_WORK:-0} != 1 ]]; then
-        docker volume rm "$scratch_vol" "$fresh_vol" "$verify_vol" >/dev/null 2>&1 || true
-    fi
-    rm -f "$runtime_key"
-}
-trap cleanup EXIT INT TERM
-
-mkdir -p "$work_dir" "$release_dir"
-for vol in "$scratch_vol" "$fresh_vol" "$verify_vol"; do
-    docker volume create "$vol" >/dev/null || die "could not create docker volume $vol"
-done
-
-umask 077
-tr -d '\r\n' < "$key_file" > "$runtime_key"
-runtime_key_size=$(wc -c < "$runtime_key")
-[[ $runtime_key_size -eq 32 ]] ||
-    die "AES256 key must contain exactly 32 bytes after removing CR/LF; got $runtime_key_size"
-chmod 600 "$runtime_key"
-umask 022
 
 # ---------------------------------------------------------------------------
 # Helpers bound to the currently running container
@@ -716,6 +784,43 @@ column_exists() {
     [[ $n -gt 0 ]]
 }
 
+# Fails closed if any base table in $DB_NAME is not explicitly classified in
+# TRUNCATE_TABLES, KNOWN_SAFE_TABLES, or the smw_*/cargo_* prefixes.
+check_unclassified_tables() {
+    local report_file=${1:-}
+    local unclassified
+    unclassified=$(
+        mysql_in -N -e "SELECT table_name, IFNULL(table_rows, 0) FROM information_schema.tables
+            WHERE table_schema='$DB_NAME' AND table_type='BASE TABLE' ORDER BY table_name;" |
+        while IFS=$'\t' read -r full rows; do
+            [[ -z $full ]] && continue
+            bare=${full#"$PFX"}
+            grep -qxF "$bare" <<<"$TRUNCATE_TABLES" && continue
+            grep -qwF "$bare" <<<"$KNOWN_SAFE_TABLES" && continue
+            [[ $bare == smw_* || $bare == cargo_* ]] && continue
+            printf '%s\t%s\n' "$full" "$rows"
+        done
+    )
+    if [[ -n $report_file ]]; then
+        {
+            printf 'table\tapprox_rows\n'
+            if [[ -n $unclassified ]]; then
+                printf '%s\n' "$unclassified"
+            fi
+        } | tee "$report_file"
+    else
+        printf 'table\tapprox_rows\n'
+        if [[ -n $unclassified ]]; then
+            printf '%s\n' "$unclassified"
+        fi
+    fi
+    if [[ -n $unclassified ]]; then
+        echo "UNCLASSIFIED TABLES DETECTED (fail-closed):" >&2
+        printf '%s\n' "$unclassified" >&2
+        die "refusing to dump schema with unclassified tables; add each table to TRUNCATE_TABLES or KNOWN_SAFE_TABLES"
+    fi
+}
+
 # Fails the build unless every audit row reports zero. Written as an explicit
 # loop rather than an awk exit code so that the offending check is named.
 assert_audit_all_zero() {
@@ -729,6 +834,113 @@ assert_audit_all_zero() {
     done <<<"$output"
     [[ $bad -eq 0 ]] || die "$label sanitization audit failed"
 }
+
+# realpath -m is a GNU extension: it canonicalizes a path whose final component
+# does not exist yet, which is exactly what OUTPUT_DIR is. BSD realpath (macOS)
+# has no such flag and fails outright, so resolve the parent and re-append.
+abs_path() {
+    local p=$1 dir base
+    case $p in
+        /*) ;;
+        *) p="$PWD/$p" ;;
+    esac
+    dir=$(dirname "$p")
+    base=$(basename "$p")
+    if [[ -d $dir ]]; then
+        printf '%s/%s\n' "$(cd "$dir" && pwd -P)" "$base"
+    else
+        printf '%s\n' "$p"
+    fi
+}
+
+PFX=${DB_PREFIX-ak}
+DB_NAME=${DB_NAME-ak}
+REDACTED_MARKER='[content removed from contributor snapshot]'
+
+# ---------------------------------------------------------------------------
+# Argument handling & main pipeline
+# ---------------------------------------------------------------------------
+
+main() {
+if [[ ${1:-} == '-h' || ${1:-} == '--help' ]]; then
+    usage
+    exit 0
+fi
+
+[[ $# -ge 2 && $# -le 3 ]] || {
+    usage >&2
+    exit 2
+}
+
+backup_dir=$(realpath "$1")
+key_file=$(realpath "$2")
+if [[ $# -eq 3 ]]; then
+    output_dir=$(abs_path "$3")
+else
+    output_dir=$(abs_path "prts-sanitized-$(date '+%F-%H%M%S')")
+fi
+
+[[ -d $backup_dir ]] || die "backup directory does not exist: $backup_dir"
+[[ -f $key_file ]] || die "encryption key file does not exist: $key_file"
+[[ -r $key_file ]] || die "encryption key file is not readable: $key_file"
+[[ -s $key_file ]] || die "encryption key file is empty: $key_file"
+[[ ! -e $output_dir ]] || die "output path already exists: $output_dir"
+command -v docker >/dev/null || die "docker is required"
+docker info >/dev/null 2>&1 || die "docker daemon is not available"
+command -v zstd >/dev/null || die "zstd is required (used to compress the logical dump)"
+
+chunk_count=$(find "$backup_dir" -type f -name '*.00000000000000000000' -print | wc -l)
+[[ $chunk_count -gt 0 ]] || die "no xbcloud chunk files found under $backup_dir"
+
+case "$output_dir" in
+    /|/home|/home/*/Documents)
+        die "refusing unsafe output path: $output_dir"
+        ;;
+esac
+
+run_id="${$}-$(date +%s)"
+scratch_container="prts-sanitize-scratch-$run_id"
+fresh_container="prts-sanitize-fresh-$run_id"
+verify_container="prts-sanitize-verify-$run_id"
+work_dir="$output_dir/work"
+# The three MySQL datadirs live in Docker named volumes rather than under
+# OUTPUT_DIR. Two reasons. A datadir on a case-insensitive filesystem is stamped
+# lower_case_table_names=2, and since MediaWiki ships mixed-case table names
+# (akFlowThread) the resulting backup cannot start on a normal Linux host at all;
+# a volume is backed by the Linux VM's own filesystem, which is always case
+# sensitive. And on Docker Desktop a bind-mounted datadir goes through a
+# userspace file-sharing layer that makes a multi-gigabyte InnoDB restore
+# unbearably slow. Only the release directory, which holds inert .zst files, is
+# bind mounted.
+scratch_vol="prts-sanitize-scratch-$run_id"
+fresh_vol="prts-sanitize-fresh-$run_id"
+verify_vol="prts-sanitize-verify-$run_id"
+release_dir="$output_dir/xtrabackup"
+runtime_key="$work_dir/encryption-key"
+dump_file="$work_dir/ak-sanitized.sql.zst"
+release_tar="$output_dir/prts-ak-sanitized.xtrabackup.tar"
+
+cleanup() {
+    docker rm -f "$scratch_container" "$fresh_container" "$verify_container" >/dev/null 2>&1 || true
+    if [[ ${KEEP_WORK:-0} != 1 ]]; then
+        docker volume rm "$scratch_vol" "$fresh_vol" "$verify_vol" >/dev/null 2>&1 || true
+    fi
+    rm -f "$runtime_key"
+}
+trap cleanup EXIT INT TERM
+
+mkdir -p "$work_dir" "$release_dir"
+for vol in "$scratch_vol" "$fresh_vol" "$verify_vol"; do
+    docker volume create "$vol" >/dev/null || die "could not create docker volume $vol"
+done
+
+umask 077
+tr -d '\r\n' < "$key_file" > "$runtime_key"
+runtime_key_size=$(wc -c < "$runtime_key")
+[[ $runtime_key_size -eq 32 ]] ||
+    die "AES256 key must contain exactly 32 bytes after removing CR/LF; got $runtime_key_size"
+chmod 600 "$runtime_key"
+umask 022
 
 # ---------------------------------------------------------------------------
 # 1-2. Reassemble, decrypt, decompress, prepare
@@ -799,24 +1011,8 @@ load_table_inventory
 log "Sanitizing $DB_NAME"
 emit_sanitize_sql | mysql_in "$DB_NAME"
 
-log "Reporting tables classified by neither the truncate list nor the safe list"
-{
-    printf 'table\tapprox_rows\n'
-    # TABLE_ROWS is an InnoDB estimate; exact counts here would mean one full scan
-    # per table and this report only needs to flag what deserves a look.
-    mysql_in -N -e "SELECT table_name, IFNULL(table_rows, 0) FROM information_schema.tables
-        WHERE table_schema='$DB_NAME' AND table_type='BASE TABLE' ORDER BY table_name;" |
-    while IFS=$'\t' read -r full rows; do
-        [[ -z $full ]] && continue
-        bare=${full#"$PFX"}
-        grep -qxF "$bare" <<<"$TRUNCATE_TABLES" && continue
-        grep -qwF "$bare" <<<"$KNOWN_SAFE_TABLES" && continue
-        case "$bare" in
-            smw_*|cargo_*) continue ;;
-        esac
-        printf '%s\t%s\n' "$full" "$rows"
-    done
-} | tee "$output_dir/unclassified-tables.tsv"
+log "Verifying every table is explicitly classified (fail-closed)"
+check_unclassified_tables "$output_dir/unclassified-tables.tsv"
 
 # ---------------------------------------------------------------------------
 # 6. Pre-dump audit
@@ -1088,5 +1284,9 @@ echo
 echo "Contributors restore with:  xtrabackup --decompress --prepare"
 echo "Dev credentials:            root/akdev and akdev/akdev"
 echo
-echo "Review $output_dir/unclassified-tables.tsv before publishing: it lists tables"
-echo "that neither the truncate list nor the known-safe list accounts for."
+echo "All schema tables passed fail-closed classification ($output_dir/unclassified-tables.tsv)."
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    main "$@"
+fi

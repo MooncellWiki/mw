@@ -2,7 +2,7 @@
 
 ## PHP 8.3 environment
 
-The verified development runtime is PHP **8.3.35**. Contributors may use any PHP version
+The verified development runtime is PHP **8.3.38** (with LuaSandbox **4.2.1**). Contributors may use any PHP version
 manager or installation method as long as the active CLI runtime and extensions match the
 requirements below. Verify the active runtime before installing dependencies or running
 MediaWiki:
@@ -53,10 +53,13 @@ php -d opcache.enable_cli=1 \
 ```
 
 Do not pass a router script. Install PHP dependencies after activating a compatible PHP
-8.3 runtime:
+8.3 runtime using the same two-step method as `.github/workflows/mw.Dockerfile` (running a
+bare `composer install` on an empty `vendor/` causes `wikimedia/composer-merge-plugin` to
+trigger an extra `composer update` and drift from `composer.lock`):
 
 ```bash
-composer install
+composer install --no-dev --no-interaction --no-autoloader
+composer dump-autoload --no-dev --no-interaction --optimize
 ```
 
 ## Local configuration
@@ -69,12 +72,18 @@ the example override those values.
 After the database is available, run the schema updater before opening the site:
 
 ```bash
-php maintenance/update.php --quick --skip-external-dependencies
+php maintenance/run.php update --quick --skip-external-dependencies
 ```
 
-Semantic MediaWiki creates `etc/.smw.json` during this update. The `etc` directory must be
-writable by the user running the command. `.smw.json` is generated runtime state and remains
-ignored by Git.
+> **Note on S3/OSS storage during `update`:** `DatabaseUpdater::setFileAccess()` probes the
+> configured file backend (`AmazonS3FileBackend`) at the end of `maintenance/run.php update`.
+> If you do not have valid Aliyun OSS credentials or network access to the configured bucket,
+> comment out `$wgAWSBucketName` in `etc/config.php` to fall back to local filesystem storage,
+> or point `$wgFileBackends['s3']['endpoint']` at a local S3-compatible server (e.g. RustFS /
+> MinIO) before running `update`.
+
+Semantic MediaWiki 7.x stores its runtime metadata in the `smw_meta` database table (it no
+longer writes `etc/.smw.json`).
 
 The example disables production CDN, Redis, Memcached, Google/Baidu analytics, and advertising.
 It retains the `static.prts.wiki` frontend imports and the Aliyun OSS/AWS-compatible backend.
