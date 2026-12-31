@@ -22,8 +22,29 @@
 		{
 			"type": "package",
 			"package": {
+				"name": "edwardspec/mediawiki-aws-s3",
+				"version": "0.15.0-p1",
+				"type": "mediawiki-extension",
+				"license": "GPL-2.0-or-later",
+				"require": {
+					"php": ">= 8.1",
+					"aws/aws-sdk-php": "^3.67",
+					"composer/installers": "^1 || ^2"
+				},
+				"extra": {
+					"installer-name": "AWS"
+				},
+				"dist": {
+					"type": "zip",
+					"url": "https://codeload.github.com/MooncellWiki/mediawiki-aws-s3/zip/a7501f51d7bdaf99db5dc5551b70c97b9183f13c"
+				}
+			}
+		},
+		{
+			"type": "package",
+			"package": {
 				"name": "mediawiki/semantic-result-formats",
-				"version": "6.0.2-p1",
+				"version": "6.0.2-p2",
 				"type": "mediawiki-extension",
 				"license": "GPL-2.0-or-later",
 				"require": {
@@ -51,16 +72,16 @@
 				},
 				"dist": {
 					"type": "zip",
-					"url": "https://codeload.github.com/SemanticMediaWiki/SemanticResultFormats/zip/eb9e0d7a4666a7cf6aecf700c214ee47b4a3df86"
+					"url": "https://codeload.github.com/MooncellWiki/SemanticResultFormats/zip/414860b0317edaf898753ab1772a3639a1ca759f"
 				}
 			}
 		}
 	],
 	"require": {
 		"mediawiki/semantic-media-wiki": "7.5.2",
-		"mediawiki/semantic-result-formats": "6.0.2-p1",
+		"mediawiki/semantic-result-formats": "6.0.2-p2",
 		"universal-omega/dynamic-page-list4": "4.0.6-p1",
-		"edwardspec/mediawiki-aws-s3": "0.15.0",
+		"edwardspec/mediawiki-aws-s3": "0.15.0-p1",
 		"christian-riesen/base32": "^2.0.1",
 		"endroid/qr-code": "6.0.9",
 		"jakobo/hotp-php": "2.2.0",

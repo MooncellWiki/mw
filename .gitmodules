@@ -168,8 +168,8 @@
 	branch = REL1_47
 [submodule "extensions/Cargo"]
 	path = extensions/Cargo
-	url = https://github.com/wikimedia/mediawiki-extensions-Cargo
-	branch = master
+	url = https://github.com/MooncellWiki/mediawiki-extensions-Cargo
+	branch = MC1_47
 [submodule "extensions/DataMaps"]
 	path = extensions/DataMaps
 	url = https://github.com/wikimedia/mediawiki-extensions-DataMaps
@@ -192,8 +192,8 @@
 	branch = REL1_47
 [submodule "extensions/RegexFun"]
 	path = extensions/RegexFun
-	url = https://github.com/wikimedia/mediawiki-extensions-RegexFun
-	branch = REL1_47
+	url = https://github.com/MooncellWiki/mediawiki-extensions-RegexFun
+	branch = MC1_47
 [submodule "extensions/RightFunctions"]
 	path = extensions/RightFunctions
 	url = https://github.com/wikimedia/mediawiki-extensions-RightFunctions
